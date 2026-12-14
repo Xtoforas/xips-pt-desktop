@@ -254,7 +254,7 @@ pub fn load_snapshot(db_path: &Path) -> Result<DesktopSnapshot, String> {
 pub fn save_server_profile(
     db_path: &Path,
     input: SaveServerProfileInput,
-) -> Result<(DesktopSnapshot, Option<String>), String> {
+) -> Result<Option<String>, String> {
     let connection = open_db(db_path)?;
     let (base_url, warning) = validate_server_url(&input.base_url)?;
     if input.name.trim().is_empty() {
@@ -309,10 +309,10 @@ pub fn save_server_profile(
         .map_err(|error| error.to_string())?;
     save_setting(&connection, "selected_profile_id", &profile_id)
         .map_err(|error| error.to_string())?;
-    Ok((load_snapshot(db_path)?, warning))
+    Ok(warning)
 }
 
-pub fn delete_server_profile(db_path: &Path, profile_id: &str) -> Result<DesktopSnapshot, String> {
+pub fn delete_server_profile(db_path: &Path, profile_id: &str) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let target_url = connection
         .query_row(
@@ -343,25 +343,25 @@ pub fn delete_server_profile(db_path: &Path, profile_id: &str) -> Result<Desktop
         save_setting(&connection, "selected_profile_id", &default_id)
             .map_err(|error| error.to_string())?;
     }
-    load_snapshot(db_path)
+    Ok(())
 }
 
-pub fn use_default_server_profile(db_path: &Path) -> Result<DesktopSnapshot, String> {
+pub fn use_default_server_profile(db_path: &Path) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let default_id = ensure_default_server_profile(&connection)?;
     save_setting(&connection, "selected_profile_id", &default_id)
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
-pub fn select_server_profile(db_path: &Path, profile_id: &str) -> Result<DesktopSnapshot, String> {
+pub fn select_server_profile(db_path: &Path, profile_id: &str) -> Result<(), String> {
     let connection = open_db(db_path)?;
     save_setting(&connection, "selected_profile_id", profile_id)
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
-pub fn add_watch_root(db_path: &Path, input: AddWatchRootInput) -> Result<DesktopSnapshot, String> {
+pub fn add_watch_root(db_path: &Path, input: AddWatchRootInput) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let watch_root_id = Uuid::new_v4().to_string();
     let now = now_iso();
@@ -381,13 +381,13 @@ pub fn add_watch_root(db_path: &Path, input: AddWatchRootInput) -> Result<Deskto
       ],
     )
     .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn save_format_rule(
     db_path: &Path,
     input: SaveFormatRuleInput,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let format_rule_id = Uuid::new_v4().to_string();
     let now = now_iso();
@@ -420,10 +420,10 @@ pub fn save_format_rule(
             ],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
-pub fn delete_format_rule(db_path: &Path, format_rule_id: &str) -> Result<DesktopSnapshot, String> {
+pub fn delete_format_rule(db_path: &Path, format_rule_id: &str) -> Result<(), String> {
     let connection = open_db(db_path)?;
     connection
         .execute(
@@ -431,10 +431,10 @@ pub fn delete_format_rule(db_path: &Path, format_rule_id: &str) -> Result<Deskto
             params![format_rule_id],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
-pub fn delete_watch_root(db_path: &Path, watch_root_id: &str) -> Result<DesktopSnapshot, String> {
+pub fn delete_watch_root(db_path: &Path, watch_root_id: &str) -> Result<(), String> {
     let connection = open_db(db_path)?;
     connection
         .execute(
@@ -442,14 +442,14 @@ pub fn delete_watch_root(db_path: &Path, watch_root_id: &str) -> Result<DesktopS
             params![watch_root_id],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn toggle_watch_root(
     db_path: &Path,
     watch_root_id: &str,
     paused: bool,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     connection
         .execute(
@@ -457,13 +457,13 @@ pub fn toggle_watch_root(
             params![watch_root_id, if paused { 1 } else { 0 }, now_iso()],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn update_preferences(
     db_path: &Path,
     input: UpdatePreferencesInput,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     save_setting(
         &connection,
@@ -479,14 +479,14 @@ pub fn update_preferences(
         .map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn assign_detected_file_format(
     db_path: &Path,
     detected_file_id: &str,
     format_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let cached_formats = load_cached_formats(&connection)?;
     let detected_team_count = connection
@@ -545,14 +545,14 @@ pub fn assign_detected_file_format(
         )
         .map_err(|error| error.to_string())?;
 
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn assign_detected_file_tournament(
     db_path: &Path,
     detected_file_id: &str,
     tournament_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let normalized_tournament_id = tournament_id.trim();
     if normalized_tournament_id.len() < 3 || normalized_tournament_id.len() > 7 {
         return Err(String::from("tournament_id_invalid"));
@@ -641,7 +641,7 @@ pub fn assign_detected_file_tournament(
         )
         .map_err(|error| error.to_string())?;
 
-    load_snapshot(db_path)
+    Ok(())
 }
 
 fn match_format_for_tournament_id(
@@ -790,7 +790,7 @@ pub fn save_scan_results(
     db_path: &Path,
     profile_id: &str,
     rows: &[ScanResult],
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let cached_formats = load_cached_formats(&connection)?;
     connection
@@ -1134,13 +1134,13 @@ pub fn save_scan_results(
             .map_err(|error| error.to_string())?;
     }
 
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn add_diagnostic_event(
     db_path: &Path,
     event: AddDiagnosticEventInput,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     insert_diagnostic_event(
         &connection,
@@ -1150,7 +1150,7 @@ pub fn add_diagnostic_event(
         &event.detail,
     )
     .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn cache_formats(db_path: &Path, formats: &[TournamentFormat]) -> Result<(), String> {
@@ -1189,7 +1189,7 @@ pub fn save_auth_session(
     user: &SessionUser,
     access_token: &str,
     expires_at: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let now = now_iso();
     connection
@@ -1240,10 +1240,10 @@ pub fn save_auth_session(
             params![profile_id, now_iso()],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
-pub fn clear_auth_session(db_path: &Path) -> Result<DesktopSnapshot, String> {
+pub fn clear_auth_session(db_path: &Path) -> Result<(), String> {
     let connection = open_db(db_path)?;
     connection
         .execute("DELETE FROM auth_state", [])
@@ -1251,7 +1251,7 @@ pub fn clear_auth_session(db_path: &Path) -> Result<DesktopSnapshot, String> {
     save_setting(&connection, "auth_profile_id", "").map_err(|error| error.to_string())?;
     save_setting(&connection, "auth_bearer_token", "").map_err(|error| error.to_string())?;
     save_setting(&connection, "token_expires_at", "").map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn load_access_token_for_profile(db_path: &Path, profile_id: &str) -> Result<String, String> {
@@ -1270,7 +1270,7 @@ pub fn load_access_token_for_profile(db_path: &Path, profile_id: &str) -> Result
 pub fn mark_all_profile_jobs_auth_blocked(
     db_path: &Path,
     profile_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     connection
         .execute(
@@ -1284,7 +1284,7 @@ pub fn mark_all_profile_jobs_auth_blocked(
             params![profile_id, now_iso()],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn load_profile_base_url(db_path: &Path, profile_id: &str) -> Result<PathBuf, String> {
@@ -1483,20 +1483,14 @@ pub fn list_pending_upload_jobs_for_profile(
     profile_id: &str,
 ) -> Result<Vec<LocalUploadJob>, String> {
     let connection = open_db(db_path)?;
-    let jobs = load_upload_jobs(&connection)?;
-    let now = now_iso();
-    Ok(jobs
-        .into_iter()
-        .filter(|job| {
-            job.profile_id == profile_id
-                && job.local_presence == "present"
-                && matches!(
-                    job.local_state.as_str(),
-                    "queued_local" | "failed_retryable"
-                )
-                && (job.next_retry_after.is_empty() || job.next_retry_after <= now)
-        })
-        .collect())
+    query_upload_jobs(
+        &connection,
+        "profile_id = ?1
+        AND local_presence = 'present'
+        AND local_state IN ('queued_local', 'failed_retryable')
+        AND (next_retry_after = '' OR next_retry_after <= ?2)",
+        params![profile_id, now_iso()],
+    )
 }
 
 pub fn list_active_upload_jobs_for_profile(
@@ -1504,18 +1498,13 @@ pub fn list_active_upload_jobs_for_profile(
     profile_id: &str,
 ) -> Result<Vec<LocalUploadJob>, String> {
     let connection = open_db(db_path)?;
-    let jobs = load_upload_jobs(&connection)?;
-    Ok(jobs
-        .into_iter()
-        .filter(|job| {
-            job.profile_id == profile_id
-                && !job.upload_id.is_empty()
-                && !matches!(
-                    job.local_state.as_str(),
-                    "complete" | "duplicate_skipped_local" | "failed_terminal" | "ignored"
-                )
-        })
-        .collect())
+    query_upload_jobs(
+        &connection,
+        "profile_id = ?1
+        AND upload_id <> ''
+        AND local_state NOT IN ('complete', 'duplicate_skipped_local', 'failed_terminal', 'ignored')",
+        params![profile_id],
+    )
 }
 
 pub fn list_pending_upload_batch_ids_for_profile(
@@ -1590,13 +1579,13 @@ pub fn load_upload_job_by_id(
     upload_job_id: &str,
 ) -> Result<LocalUploadJob, String> {
     let connection = open_db(db_path)?;
-    let jobs = load_upload_jobs(&connection)?;
-    jobs.into_iter()
-        .find(|job| job.id == upload_job_id)
+    query_upload_jobs(&connection, "upload_job_id = ?1", params![upload_job_id])?
+        .into_iter()
+        .next()
         .ok_or_else(|| String::from("upload_job_not_found"))
 }
 
-pub fn retry_upload_job(db_path: &Path, upload_job_id: &str) -> Result<DesktopSnapshot, String> {
+pub fn retry_upload_job(db_path: &Path, upload_job_id: &str) -> Result<(), String> {
     let connection = open_db(db_path)?;
     connection
         .execute(
@@ -1611,13 +1600,13 @@ pub fn retry_upload_job(db_path: &Path, upload_job_id: &str) -> Result<DesktopSn
             params![upload_job_id, now_iso()],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn dismiss_duplicate_upload_job(
     db_path: &Path,
     upload_job_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     connection
         .execute(
@@ -1630,10 +1619,10 @@ pub fn dismiss_duplicate_upload_job(
             params![upload_job_id, now_iso()],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
-pub fn ignore_upload_job(db_path: &Path, upload_job_id: &str) -> Result<DesktopSnapshot, String> {
+pub fn ignore_upload_job(db_path: &Path, upload_job_id: &str) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let job = load_upload_job_by_id(db_path, upload_job_id)?;
     if !matches!(
@@ -1666,13 +1655,13 @@ pub fn ignore_upload_job(db_path: &Path, upload_job_id: &str) -> Result<DesktopS
             params![upload_job_id, now_iso()],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn restore_ignored_upload_job(
     db_path: &Path,
     upload_job_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let job = load_upload_job_by_id(db_path, upload_job_id)?;
     if job.local_state != "ignored" || job.ignored_from_state.is_empty() {
@@ -1691,13 +1680,13 @@ pub fn restore_ignored_upload_job(
             params![upload_job_id, now_iso()],
         )
         .map_err(|error| error.to_string())?;
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn remove_awaiting_upload_job(
     db_path: &Path,
     upload_job_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let job = load_upload_job_by_id(db_path, upload_job_id)?;
     if job.local_state != "awaiting_format_assignment" || !job.upload_id.is_empty() {
@@ -1752,13 +1741,13 @@ pub fn remove_awaiting_upload_job(
         }
     }
 
-    load_snapshot(db_path)
+    Ok(())
 }
 
 pub fn dismiss_working_upload_job(
     db_path: &Path,
     upload_job_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let connection = open_db(db_path)?;
     let job = load_upload_job_by_id(db_path, upload_job_id)?;
     if !matches!(job.local_state.as_str(), "detected" | "queued_local") || !job.upload_id.is_empty() {
@@ -1813,7 +1802,7 @@ pub fn dismiss_working_upload_job(
         }
     }
 
-    load_snapshot(db_path)
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2122,19 +2111,30 @@ fn load_detected_files(connection: &Connection) -> Result<Vec<LocalDetectedFile>
 }
 
 fn load_upload_jobs(connection: &Connection) -> Result<Vec<LocalUploadJob>, String> {
+    query_upload_jobs(connection, "1 = 1", [])
+}
+
+/// Loads the upload jobs matching `filter`, newest first. `filter` is a trusted SQL
+/// condition written in this file; values always go through `params`.
+fn query_upload_jobs(
+    connection: &Connection,
+    filter: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<LocalUploadJob>, String> {
     let mut statement = connection
-    .prepare(
+    .prepare(&format!(
       "
       SELECT upload_job_id, profile_id, filename, path, staged_path, file_kind, local_presence, local_state, lifecycle_phase, checksum, team_count, source_modified_at, format_id, tournament_id, upload_id,
              error, retries, created_at, updated_at, server_status, remote_checksum, last_request_id, duplicate_reason,
              ignored_from_state, next_retry_after, queued_at, processing_at, parsed_at, refreshing_at, completed_at, failed_at
       FROM upload_jobs
+      WHERE {filter}
       ORDER BY updated_at DESC
-      ",
-    )
+      "
+    ))
     .map_err(|error| error.to_string())?;
     let mapped = statement
-        .query_map([], |row| {
+        .query_map(params, |row| {
             Ok(LocalUploadJob {
                 id: row.get(0)?,
                 profile_id: row.get(1)?,
@@ -2410,19 +2410,76 @@ fn ensure_upload_job_column(
 #[cfg(test)]
 mod tests {
     use super::{
-        assign_detected_file_format, cache_formats, clear_upload_batch_id_for_profile_batch,
-        ensure_db, list_pending_upload_batch_ids_for_profile, load_profile_game_version,
-        load_snapshot, match_format_for_tournament_id, save_scan_results, save_server_profile,
-        add_watch_root, delete_server_profile, open_db, select_server_profile,
-        use_default_server_profile, validate_server_url,
+        cache_formats, clear_upload_batch_id_for_profile_batch, ensure_db,
+        list_pending_upload_batch_ids_for_profile, load_profile_game_version, load_snapshot,
+        match_format_for_tournament_id, open_db, select_server_profile, validate_server_url,
     };
-    use crate::models::local_state::{AddWatchRootInput, SaveServerProfileInput};
+    use crate::models::local_state::{
+        AddWatchRootInput, DesktopSnapshot, SaveServerProfileInput,
+    };
     use crate::models::api::TournamentFormat;
     use crate::services::scanner::ScanResult;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
     use uuid::Uuid;
+
+    // Mutations return nothing; these wrappers hand tests the state each one left behind.
+    fn save_server_profile(
+        db_path: &Path,
+        input: SaveServerProfileInput,
+    ) -> Result<(DesktopSnapshot, Option<String>), String> {
+        let warning = super::save_server_profile(db_path, input)?;
+        Ok((load_snapshot(db_path)?, warning))
+    }
+
+    fn use_default_server_profile(db_path: &Path) -> Result<DesktopSnapshot, String> {
+        super::use_default_server_profile(db_path)?;
+        load_snapshot(db_path)
+    }
+
+    fn delete_server_profile(
+        db_path: &Path,
+        profile_id: &str,
+    ) -> Result<DesktopSnapshot, String> {
+        super::delete_server_profile(db_path, profile_id)?;
+        load_snapshot(db_path)
+    }
+
+    fn add_watch_root(
+        db_path: &Path,
+        input: AddWatchRootInput,
+    ) -> Result<DesktopSnapshot, String> {
+        super::add_watch_root(db_path, input)?;
+        load_snapshot(db_path)
+    }
+
+    fn save_scan_results(
+        db_path: &Path,
+        profile_id: &str,
+        rows: &[ScanResult],
+    ) -> Result<DesktopSnapshot, String> {
+        super::save_scan_results(db_path, profile_id, rows)?;
+        load_snapshot(db_path)
+    }
+
+    fn assign_detected_file_format(
+        db_path: &Path,
+        detected_file_id: &str,
+        format_id: &str,
+    ) -> Result<DesktopSnapshot, String> {
+        super::assign_detected_file_format(db_path, detected_file_id, format_id)?;
+        load_snapshot(db_path)
+    }
+
+    fn assign_detected_file_tournament(
+        db_path: &Path,
+        detected_file_id: &str,
+        tournament_id: &str,
+    ) -> Result<DesktopSnapshot, String> {
+        super::assign_detected_file_tournament(db_path, detected_file_id, tournament_id)?;
+        load_snapshot(db_path)
+    }
 
     fn format(id: &str, prefix: &str) -> TournamentFormat {
         TournamentFormat {
@@ -2922,7 +2979,7 @@ mod tests {
         let snapshot = save_scan_results(&db_path, "profile-1", &[scan_result(&csv_path, "1000")])
             .expect("scan should succeed");
         let id = snapshot.detected_files[0].id.clone();
-        let snapshot = super::assign_detected_file_tournament(&db_path, &id, "713")
+        let snapshot = assign_detected_file_tournament(&db_path, &id, "713")
             .expect("manual assignment should succeed");
         assert_eq!(snapshot.detected_files[0].format_id, "event-713");
         assert_eq!(snapshot.detected_files[0].tournament_id, "713");

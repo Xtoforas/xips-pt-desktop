@@ -32,7 +32,7 @@ pub fn desktop_save_server_profile(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<SaveServerProfileResult, String> {
-    let (_, warning) = storage::save_server_profile(&state.db_path, input.clone())?;
+    let warning = storage::save_server_profile(&state.db_path, input.clone())?;
     storage::write_diagnostic_event(
         &state.db_path,
         "info",
@@ -753,7 +753,7 @@ pub async fn desktop_process_upload_queue(
 pub(crate) async fn process_upload_queue_for_profile(
     db_path: &Path,
     profile_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let base_url = path_to_url(storage::load_profile_base_url(db_path, profile_id)?)?;
     let game_version = storage::load_profile_game_version(db_path, profile_id)?;
     let access_token =
@@ -1433,7 +1433,7 @@ fn retry_after_iso(retries: u32) -> String {
 async fn poll_active_uploads_for_profile(
     db_path: &std::path::Path,
     profile_id: &str,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     let base_url = path_to_url(storage::load_profile_base_url(db_path, profile_id)?)?;
     let access_token =
         storage::load_access_token_for_profile(db_path, profile_id).map_err(|_| {
@@ -1499,7 +1499,7 @@ async fn poll_active_uploads_for_profile(
             }
         }
     }
-    storage::load_snapshot(db_path)
+    Ok(())
 }
 
 fn handle_auth_api_error(
@@ -1507,7 +1507,7 @@ fn handle_auth_api_error(
     profile_id: &str,
     message: &str,
     error: &api_client::ApiError,
-) -> Result<DesktopSnapshot, String> {
+) -> Result<(), String> {
     storage::clear_auth_session(db_path)?;
     storage::mark_all_profile_jobs_auth_blocked(db_path, profile_id)?;
     storage::write_diagnostic_event(
@@ -1517,7 +1517,7 @@ fn handle_auth_api_error(
         message,
         &format!("profile_id={},error={}", profile_id, error),
     )?;
-    storage::load_snapshot(db_path)
+    Ok(())
 }
 
 fn open_file_location(path: &str) -> Result<(), String> {
