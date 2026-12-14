@@ -36,18 +36,19 @@ pub fn start(app: &AppHandle, state: &AppState) -> Result<(), String> {
   let db_path = state.db_path.clone();
   let queue_lock = state.queue_lock.clone();
   let app_handle = app.clone();
+  let mut change_probe = storage::ChangeProbe::open(&db_path)?;
   let (stop_tx, stop_rx) = mpsc::channel::<()>();
   let worker = thread::spawn(move || {
     let mut run_immediately = true;
     loop {
-      let snapshot = match storage::load_snapshot(&db_path) {
-        Ok(snapshot) => snapshot,
+      let (auth_profile_id, polling_interval_seconds) = match storage::load_dispatcher_settings(&db_path) {
+        Ok(settings) => settings,
         Err(error) => {
           let _ = storage::write_diagnostic_event(
             &db_path,
             "error",
             "queue",
-            "Background dispatcher could not load snapshot",
+            "Background dispatcher could not load settings",
             &error,
           );
           match stop_rx.recv_timeout(Duration::from_secs(5)) {
@@ -58,7 +59,7 @@ pub fn start(app: &AppHandle, state: &AppState) -> Result<(), String> {
       };
 
       if !run_immediately {
-        let wait_for = jittered_interval(snapshot.preferences.polling_interval_seconds);
+        let wait_for = jittered_interval(polling_interval_seconds);
         match stop_rx.recv_timeout(wait_for) {
           Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
           Err(RecvTimeoutError::Timeout) => {}
@@ -66,29 +67,27 @@ pub fn start(app: &AppHandle, state: &AppState) -> Result<(), String> {
       }
       run_immediately = false;
 
-      if snapshot.auth_profile_id.is_empty() {
+      if auth_profile_id.is_empty() {
         continue;
       }
 
       let result = tauri::async_runtime::block_on(async {
         let _queue_guard = queue_lock.lock().await;
-        process_upload_queue_for_profile(&db_path, &snapshot.auth_profile_id).await
+        process_upload_queue_for_profile(&db_path, &auth_profile_id).await
       });
 
-      match result {
-        Ok(_) => {
-          let _ = app_handle.emit(SNAPSHOT_EVENT, true);
-        }
-        Err(error) => {
-          let _ = storage::write_diagnostic_event(
-            &db_path,
-            "error",
-            "queue",
-            "Background dispatcher run failed",
-            &format!("profile_id={},reason={}", snapshot.auth_profile_id, error),
-          );
-          let _ = app_handle.emit(SNAPSHOT_EVENT, true);
-        }
+      if let Err(error) = result {
+        let _ = storage::write_diagnostic_event(
+          &db_path,
+          "error",
+          "queue",
+          "Background dispatcher run failed",
+          &format!("profile_id={},reason={}", auth_profile_id, error),
+        );
+      }
+      // An idle queue writes nothing, so don't make the window reload everything each tick.
+      if change_probe.changed() {
+        let _ = app_handle.emit(SNAPSHOT_EVENT, true);
       }
     }
   });

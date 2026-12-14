@@ -223,6 +223,42 @@ fn migrate(connection: &Connection) -> SqlResult<()> {
     Ok(())
 }
 
+/// The signed-in profile id and the polling interval: all the dispatcher needs per tick.
+pub fn load_dispatcher_settings(db_path: &Path) -> Result<(String, u32), String> {
+    let connection = open_db(db_path)?;
+    Ok((
+        load_setting(&connection, "auth_profile_id")?,
+        load_preferences(&connection)?.polling_interval_seconds,
+    ))
+}
+
+/// Tells whether any other connection has written to the database since the last check.
+/// Must be kept open: SQLite's data_version only compares within one connection.
+pub struct ChangeProbe {
+    connection: Connection,
+    last_version: Option<i64>,
+}
+
+impl ChangeProbe {
+    pub fn open(db_path: &Path) -> Result<Self, String> {
+        Ok(Self {
+            connection: open_db(db_path)?,
+            last_version: None,
+        })
+    }
+
+    /// True on the first call, and whenever the version can't be read.
+    pub fn changed(&mut self) -> bool {
+        let version = self
+            .connection
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .ok();
+        let changed = version.is_none() || version != self.last_version;
+        self.last_version = version;
+        changed
+    }
+}
+
 pub fn load_snapshot(db_path: &Path) -> Result<DesktopSnapshot, String> {
     let connection = open_db(db_path)?;
     let profiles = load_profiles(&connection)?;
@@ -3009,6 +3045,23 @@ mod tests {
             .diagnostics
             .iter()
             .any(|event| event.message == "Could not remove staged copy"));
+        remove_test_dir(&db_path);
+    }
+
+    #[test]
+    fn change_probe_reports_only_new_writes() {
+        let db_path = temp_db_path("change-probe");
+        ensure_db(&db_path).expect("db should initialize");
+        let mut probe = super::ChangeProbe::open(&db_path).expect("probe should open");
+        assert!(probe.changed());
+        assert!(!probe.changed());
+        load_snapshot(&db_path).expect("snapshot should load");
+        assert!(!probe.changed());
+        super::write_diagnostic_event(&db_path, "info", "queue", "message", "detail")
+            .expect("event should save");
+        assert!(probe.changed());
+        assert!(!probe.changed());
+        drop(probe);
         remove_test_dir(&db_path);
     }
 
