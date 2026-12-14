@@ -1205,7 +1205,8 @@ pub fn add_diagnostic_event(
 }
 
 pub fn cache_formats(db_path: &Path, formats: &[TournamentFormat]) -> Result<(), String> {
-    let connection = open_db(db_path)?;
+    let mut connection = open_db(db_path)?;
+    let connection = begin_write(&mut connection)?;
     connection
         .execute("DELETE FROM cached_formats", [])
         .map_err(|error| error.to_string())?;
@@ -1219,7 +1220,7 @@ pub fn cache_formats(db_path: &Path, formats: &[TournamentFormat]) -> Result<(),
       )
       .map_err(|error| error.to_string())?;
     }
-    Ok(())
+    connection.commit().map_err(|error| error.to_string())
 }
 
 pub fn write_diagnostic_event(
