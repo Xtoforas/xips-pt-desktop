@@ -21,7 +21,8 @@ use crate::services::{api_client, file_watcher, scanner, storage};
 const AUTH_WINDOW_LABEL: &str = "discord-auth";
 const SNAPSHOT_EVENT: &str = "desktop:snapshot-updated";
 
-#[tauri::command]
+// `async` keeps this off the main thread, where a large snapshot would freeze the window.
+#[tauri::command(async)]
 pub fn desktop_get_snapshot(state: State<'_, AppState>) -> Result<DesktopSnapshot, String> {
     storage::load_snapshot(&state.db_path)
 }
@@ -667,7 +668,8 @@ pub fn desktop_update_preferences(
     Ok(())
 }
 
-#[tauri::command]
+// `async` keeps this off the main thread: it reads and hashes every watched file.
+#[tauri::command(async)]
 pub fn desktop_scan_watch_roots(
     profile_id: String,
     app: AppHandle,
