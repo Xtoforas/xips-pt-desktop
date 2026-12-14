@@ -121,3 +121,8 @@ CREATE TABLE IF NOT EXISTS cached_formats (
   payload_json TEXT NOT NULL,
   cached_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_detected_files_profile_path ON detected_files (profile_id, path);
+CREATE INDEX IF NOT EXISTS idx_upload_jobs_profile_path ON upload_jobs (profile_id, path);
+CREATE INDEX IF NOT EXISTS idx_upload_attempts_job ON upload_attempts (upload_job_id);
+CREATE INDEX IF NOT EXISTS idx_diagnostic_events_created_at ON diagnostic_events (created_at);

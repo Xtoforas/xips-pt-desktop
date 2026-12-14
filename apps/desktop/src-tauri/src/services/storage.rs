@@ -800,7 +800,14 @@ pub fn save_scan_results(
     profile_id: &str,
     rows: &[ScanResult],
 ) -> Result<(), String> {
-    let connection = open_db(db_path)?;
+    // Copy files before opening the transaction, so a slow disk never holds the write lock.
+    let staged_paths = rows
+        .iter()
+        .map(|row| stage_scan_file(db_path, profile_id, row))
+        .collect::<Result<Vec<String>, String>>()?;
+
+    let mut connection = open_db(db_path)?;
+    let connection = begin_write(&mut connection)?;
     let cached_formats = load_cached_formats(&connection)?;
     connection
         .execute(
@@ -815,9 +822,8 @@ pub fn save_scan_results(
         )
         .map_err(|error| error.to_string())?;
 
-    for row in rows {
+    for (row, staged_path) in rows.iter().zip(staged_paths) {
         let now = now_iso();
-        let staged_path = stage_scan_file(db_path, profile_id, row)?;
         let existing_detected =
             load_detected_file_by_path_and_profile(&connection, profile_id, &row.path)?;
         let existing_upload_job = load_upload_job_by_content(
@@ -1143,7 +1149,7 @@ pub fn save_scan_results(
             .map_err(|error| error.to_string())?;
     }
 
-    Ok(())
+    connection.commit().map_err(|error| error.to_string())
 }
 
 pub fn add_diagnostic_event(
@@ -2086,11 +2092,11 @@ fn load_detected_file_by_path_and_profile(
     profile_id: &str,
     path: &str,
 ) -> Result<Option<LocalDetectedFile>, String> {
-    let mut rows = load_detected_files(connection)?
-        .into_iter()
-        .filter(|row| row.profile_id == profile_id && row.path == path)
-        .collect::<Vec<LocalDetectedFile>>();
-    rows.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    let rows = query_detected_files(
+        connection,
+        "profile_id = ?1 AND path = ?2",
+        params![profile_id, path],
+    )?;
     Ok(rows.into_iter().next())
 }
 
@@ -2102,32 +2108,42 @@ fn load_upload_job_by_content(
     checksum: &str,
     source_modified_at: &str,
 ) -> Result<Option<LocalUploadJob>, String> {
-    let mut rows = load_upload_jobs(connection)?
-        .into_iter()
-        .filter(|row| {
-            row.profile_id == profile_id
-                && row.path == path
-                && row.file_kind == file_kind
-                && row.checksum == checksum
-                && same_source_file(&row.source_modified_at, source_modified_at)
-        })
-        .collect::<Vec<LocalUploadJob>>();
-    rows.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    // Same rule as same_file_instance: an empty source_modified_at never matches.
+    let rows = query_upload_jobs(
+        connection,
+        "profile_id = ?1
+        AND path = ?2
+        AND file_kind = ?3
+        AND checksum = ?4
+        AND source_modified_at = ?5
+        AND source_modified_at <> ''",
+        params![profile_id, path, file_kind, checksum, source_modified_at],
+    )?;
     Ok(rows.into_iter().next())
 }
 
 fn load_detected_files(connection: &Connection) -> Result<Vec<LocalDetectedFile>, String> {
+    query_detected_files(connection, "1 = 1", [])
+}
+
+/// Like `query_upload_jobs`: `filter` is trusted SQL, values go through `params`.
+fn query_detected_files(
+    connection: &Connection,
+    filter: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<LocalDetectedFile>, String> {
     let mut statement = connection
-    .prepare(
+    .prepare(&format!(
       "
       SELECT detected_file_id, profile_id, watch_root_id, path, staged_path, filename, file_kind, checksum, team_count, source_modified_at, local_state, local_presence, format_id, tournament_id, created_at, updated_at
       FROM detected_files
+      WHERE {filter}
       ORDER BY updated_at DESC
-      ",
-    )
+      "
+    ))
     .map_err(|error| error.to_string())?;
     let mapped = statement
-        .query_map([], |row| {
+        .query_map(params, |row| {
             Ok(LocalDetectedFile {
                 id: row.get(0)?,
                 profile_id: row.get(1)?,
