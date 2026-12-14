@@ -451,7 +451,7 @@ export const UploadQueuePage = (): JSX.Element => {
     assignDetectedFileTournament,
     dismissDuplicateUploadJob,
     dismissWorkingUploadJob,
-    ignoreUploadJob,
+    ignoreUploadJobs,
     removeAwaitingUploadJob
   } = useDesktop();
   const jobActionConfigs = useJobActionConfigs();
@@ -656,9 +656,7 @@ export const UploadQueuePage = (): JSX.Element => {
     setBulkDismissInFlight(true);
     const ignoredIds = ignorableSelectedJobs.map((job) => job.id);
     const ignoreAll = async (): Promise<void> => {
-      for (const job of ignorableSelectedJobs) {
-        await ignoreUploadJob(job.id);
-      }
+      await ignoreUploadJobs(ignoredIds);
       setSelectedQueueJobIds((current) => current.filter((jobId) => !ignoredIds.includes(jobId)));
       if (ignoredIds.includes(selectedJobId)) {
         setSelectedJobId('');

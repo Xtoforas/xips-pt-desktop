@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection, Result as SqlResult};
+use rusqlite::{params, Connection, Result as SqlResult, Transaction, TransactionBehavior};
 use uuid::Uuid;
 
 use crate::db::INITIAL_MIGRATION_SQL;
@@ -127,6 +127,13 @@ pub fn validate_server_url(value: &str) -> Result<(String, Option<String>), Stri
 
 pub fn open_db(db_path: &Path) -> Result<Connection, String> {
     Connection::open(db_path).map_err(|error| error.to_string())
+}
+
+/// Takes the write lock up front, so reads inside the transaction can't go stale before its writes.
+fn begin_write(connection: &mut Connection) -> Result<Transaction<'_>, String> {
+    connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())
 }
 
 fn migrate(connection: &Connection) -> SqlResult<()> {
@@ -1622,39 +1629,44 @@ pub fn dismiss_duplicate_upload_job(
     Ok(())
 }
 
-pub fn ignore_upload_job(db_path: &Path, upload_job_id: &str) -> Result<(), String> {
-    let connection = open_db(db_path)?;
-    let job = load_upload_job_by_id(db_path, upload_job_id)?;
-    if !matches!(
-        job.local_state.as_str(),
-        "detected"
-            | "queued_local"
-            | "uploading"
-            | "uploaded_waiting_server"
-            | "server_queued"
-            | "server_processing"
-            | "server_refresh_pending"
-            | "server_refreshing"
-            | "awaiting_format_assignment"
-            | "failed_retryable"
-            | "failed_terminal"
-            | "auth_blocked"
-    ) {
-        return Err(String::from("ignorable_upload_job_required"));
-    }
-
-    connection
-        .execute(
-            "
+/// Ignores every listed job that can still be ignored, in one transaction, and returns how
+/// many changed. Jobs that moved on since they were selected are skipped.
+pub fn ignore_upload_jobs(db_path: &Path, upload_job_ids: &[String]) -> Result<usize, String> {
+    let mut connection = open_db(db_path)?;
+    let transaction = begin_write(&mut connection)?;
+    let now = now_iso();
+    let mut ignored = 0;
+    {
+        let mut statement = transaction
+            .prepare(
+                "
       UPDATE upload_jobs
       SET ignored_from_state = local_state,
           local_state = 'ignored',
           updated_at = ?2
       WHERE upload_job_id = ?1
-      ",
-            params![upload_job_id, now_iso()],
+        AND local_state IN (
+          'detected', 'queued_local', 'uploading', 'uploaded_waiting_server', 'server_queued',
+          'server_processing', 'server_refresh_pending', 'server_refreshing',
+          'awaiting_format_assignment', 'failed_retryable', 'failed_terminal', 'auth_blocked'
         )
-        .map_err(|error| error.to_string())?;
+      ",
+            )
+            .map_err(|error| error.to_string())?;
+        for upload_job_id in upload_job_ids {
+            ignored += statement
+                .execute(params![upload_job_id, now])
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(ignored)
+}
+
+pub fn ignore_upload_job(db_path: &Path, upload_job_id: &str) -> Result<(), String> {
+    if ignore_upload_jobs(db_path, &[upload_job_id.to_string()])? == 0 {
+        return Err(String::from("ignorable_upload_job_required"));
+    }
     Ok(())
 }
 
@@ -2838,6 +2850,74 @@ mod tests {
                 fs::remove_dir_all(parent).expect("temporary directory should be removed");
             }
         }
+    }
+
+    /// Seeds one queued job per filename and returns the job ids in the same order.
+    fn seed_queued_jobs(test_name: &str, filenames: &[&str]) -> (PathBuf, Vec<String>) {
+        let db_path = temp_db_path(test_name);
+        ensure_db(&db_path).expect("db should initialize");
+        let watch = db_path.parent().expect("parent").join("watch");
+        let rows = filenames
+            .iter()
+            .map(|filename| {
+                let csv_path = write_fixture_file(&watch, filename, "POS,CID\n");
+                scan_result_with_checksum(&csv_path, "1000", filename)
+            })
+            .collect::<Vec<ScanResult>>();
+        let snapshot = save_scan_results(&db_path, "profile-1", &rows).expect("scan should save");
+        let ids = filenames
+            .iter()
+            .map(|filename| {
+                snapshot
+                    .upload_jobs
+                    .iter()
+                    .find(|job| job.checksum == *filename)
+                    .expect("job should exist")
+                    .id
+                    .clone()
+            })
+            .collect();
+        (db_path, ids)
+    }
+
+    fn set_job_state(db_path: &Path, upload_job_id: &str, local_state: &str, upload_id: &str) {
+        open_db(db_path)
+            .expect("db should open")
+            .execute(
+                "UPDATE upload_jobs SET local_state = ?2, upload_id = ?3 WHERE upload_job_id = ?1",
+                rusqlite::params![upload_job_id, local_state, upload_id],
+            )
+            .expect("job state should update");
+    }
+
+    #[test]
+    fn bulk_ignore_skips_jobs_that_finished_and_stays_restorable() {
+        let (db_path, ids) = seed_queued_jobs("bulk-ignore", &["a.csv", "b.csv", "c.csv", "d.csv"]);
+        set_job_state(&db_path, &ids[0], "failed_terminal", "");
+        set_job_state(&db_path, &ids[1], "complete", "upload-1");
+        set_job_state(&db_path, &ids[2], "queued_local", "");
+
+        let mut selected = ids[..3].to_vec();
+        selected.push(String::from("missing"));
+        assert_eq!(super::ignore_upload_jobs(&db_path, &selected), Ok(2));
+
+        let state_of = |id: &str| {
+            super::load_upload_job_by_id(&db_path, id)
+                .expect("job should load")
+                .local_state
+        };
+        assert_eq!(state_of(&ids[0]), "ignored");
+        assert_eq!(state_of(&ids[1]), "complete");
+        assert_eq!(state_of(&ids[2]), "ignored");
+        assert_ne!(state_of(&ids[3]), "ignored");
+
+        super::restore_ignored_upload_job(&db_path, &ids[0]).expect("restore should succeed");
+        assert_eq!(state_of(&ids[0]), "failed_terminal");
+        assert_eq!(
+            super::ignore_upload_job(&db_path, &ids[1]),
+            Err(String::from("ignorable_upload_job_required"))
+        );
+        remove_test_dir(&db_path);
     }
 
     fn league_fixture(test_name: &str, filename: &str) -> (PathBuf, PathBuf) {

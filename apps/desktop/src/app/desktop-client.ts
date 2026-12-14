@@ -75,6 +75,7 @@ type DesktopClient = {
   dismissDuplicateUploadJob: (uploadJobId: string) => Promise<void>;
   dismissWorkingUploadJob: (uploadJobId: string) => Promise<void>;
   ignoreUploadJob: (uploadJobId: string) => Promise<void>;
+  ignoreUploadJobs: (uploadJobIds: string[]) => Promise<void>;
   restoreIgnoredUploadJob: (uploadJobId: string) => Promise<void>;
   removeAwaitingUploadJob: (uploadJobId: string) => Promise<void>;
   openUploadFileLocation: (uploadJobId: string) => Promise<void>;
@@ -428,6 +429,24 @@ const browserClient: DesktopClient = {
   async dismissDuplicateUploadJob() {},
   async dismissWorkingUploadJob() {},
   async ignoreUploadJob() {},
+  async ignoreUploadJobs(uploadJobIds) {
+    const ids = new Set(uploadJobIds);
+    updateMockState((current) => ({
+      ...current,
+      uploadJobs: current.uploadJobs.map((job): LocalUploadJob => {
+        const { localState } = job;
+        if (
+          !ids.has(job.id) ||
+          localState === 'complete' ||
+          localState === 'duplicate_skipped_local' ||
+          localState === 'ignored'
+        ) {
+          return job;
+        }
+        return { ...job, localState: 'ignored', ignoredFromState: localState };
+      })
+    }));
+  },
   async restoreIgnoredUploadJob() {},
   async removeAwaitingUploadJob() {},
   async openUploadFileLocation() {},
@@ -473,6 +492,7 @@ const tauriClient: DesktopClient = {
   dismissWorkingUploadJob: (uploadJobId) =>
     invoke<void>('desktop_dismiss_working_upload_job', { uploadJobId }),
   ignoreUploadJob: (uploadJobId) => invoke<void>('desktop_ignore_upload_job', { uploadJobId }),
+  ignoreUploadJobs: (uploadJobIds) => invoke<void>('desktop_ignore_upload_jobs', { uploadJobIds }),
   restoreIgnoredUploadJob: (uploadJobId) =>
     invoke<void>('desktop_restore_ignored_upload_job', { uploadJobId }),
   removeAwaitingUploadJob: (uploadJobId) =>

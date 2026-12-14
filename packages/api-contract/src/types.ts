@@ -355,6 +355,7 @@ export type LocalUploadJob = {
     | 'server_refreshing'
     | 'awaiting_format_assignment'
     | 'failed_retryable'
+    | 'failed_terminal'
     | 'auth_blocked';
   nextRetryAfter: string;
   queuedAt: string;

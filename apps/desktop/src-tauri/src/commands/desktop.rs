@@ -1187,6 +1187,24 @@ pub fn desktop_ignore_upload_job(
     Ok(())
 }
 
+#[tauri::command(async)]
+pub fn desktop_ignore_upload_jobs(
+    upload_job_ids: Vec<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let ignored = storage::ignore_upload_jobs(&state.db_path, &upload_job_ids)?;
+    storage::write_diagnostic_event(
+        &state.db_path,
+        "info",
+        "queue",
+        "Ignored selected queue rows",
+        &format!("selected={},ignored={}", upload_job_ids.len(), ignored),
+    )?;
+    let _ = app.emit(SNAPSHOT_EVENT, true);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn desktop_restore_ignored_upload_job(
     upload_job_id: String,
