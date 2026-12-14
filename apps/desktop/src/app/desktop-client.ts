@@ -74,6 +74,7 @@ type DesktopClient = {
   retryUploadJob: (uploadJobId: string) => Promise<void>;
   dismissDuplicateUploadJob: (uploadJobId: string) => Promise<void>;
   dismissWorkingUploadJob: (uploadJobId: string) => Promise<void>;
+  dismissUploadJobs: (uploadJobIds: string[]) => Promise<void>;
   ignoreUploadJob: (uploadJobId: string) => Promise<void>;
   ignoreUploadJobs: (uploadJobIds: string[]) => Promise<void>;
   restoreIgnoredUploadJob: (uploadJobId: string) => Promise<void>;
@@ -428,6 +429,18 @@ const browserClient: DesktopClient = {
   async retryUploadJob() {},
   async dismissDuplicateUploadJob() {},
   async dismissWorkingUploadJob() {},
+  async dismissUploadJobs(uploadJobIds) {
+    const ids = new Set(uploadJobIds);
+    updateMockState((current) => ({
+      ...current,
+      uploadJobs: current.uploadJobs.flatMap((job): LocalUploadJob[] => {
+        if (!ids.has(job.id)) {
+          return [job];
+        }
+        return job.localState === 'duplicate_skipped_local' ? [{ ...job, localState: 'complete' }] : [];
+      })
+    }));
+  },
   async ignoreUploadJob() {},
   async ignoreUploadJobs(uploadJobIds) {
     const ids = new Set(uploadJobIds);
@@ -491,6 +504,7 @@ const tauriClient: DesktopClient = {
     invoke<void>('desktop_dismiss_duplicate_upload_job', { uploadJobId }),
   dismissWorkingUploadJob: (uploadJobId) =>
     invoke<void>('desktop_dismiss_working_upload_job', { uploadJobId }),
+  dismissUploadJobs: (uploadJobIds) => invoke<void>('desktop_dismiss_upload_jobs', { uploadJobIds }),
   ignoreUploadJob: (uploadJobId) => invoke<void>('desktop_ignore_upload_job', { uploadJobId }),
   ignoreUploadJobs: (uploadJobIds) => invoke<void>('desktop_ignore_upload_jobs', { uploadJobIds }),
   restoreIgnoredUploadJob: (uploadJobId) =>

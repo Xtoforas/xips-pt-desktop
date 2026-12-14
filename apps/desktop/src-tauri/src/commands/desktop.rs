@@ -1169,6 +1169,24 @@ pub fn desktop_dismiss_duplicate_upload_job(
     Ok(())
 }
 
+#[tauri::command(async)]
+pub fn desktop_dismiss_upload_jobs(
+    upload_job_ids: Vec<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let dismissed = storage::dismiss_upload_jobs(&state.db_path, &upload_job_ids)?;
+    storage::write_diagnostic_event(
+        &state.db_path,
+        "info",
+        "queue",
+        "Dismissed selected queue rows",
+        &format!("selected={},dismissed={}", upload_job_ids.len(), dismissed),
+    )?;
+    let _ = app.emit(SNAPSHOT_EVENT, true);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn desktop_ignore_upload_job(
     upload_job_id: String,

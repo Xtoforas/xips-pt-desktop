@@ -93,6 +93,7 @@ type DesktopContextValue = {
   retryUploadJob: (uploadJobId: string) => Promise<void>;
   dismissDuplicateUploadJob: (uploadJobId: string) => Promise<void>;
   dismissWorkingUploadJob: (uploadJobId: string) => Promise<void>;
+  dismissUploadJobs: (uploadJobIds: string[]) => Promise<void>;
   ignoreUploadJob: (uploadJobId: string) => Promise<void>;
   ignoreUploadJobs: (uploadJobIds: string[]) => Promise<void>;
   restoreIgnoredUploadJob: (uploadJobId: string) => Promise<void>;
@@ -198,6 +199,9 @@ const clientActions = {
   },
   dismissWorkingUploadJob: async (uploadJobId: string): Promise<void> => {
     await desktopClient.dismissWorkingUploadJob(uploadJobId);
+  },
+  dismissUploadJobs: async (uploadJobIds: string[]): Promise<void> => {
+    await desktopClient.dismissUploadJobs(uploadJobIds);
   },
   ignoreUploadJob: async (uploadJobId: string): Promise<void> => {
     await desktopClient.ignoreUploadJob(uploadJobId);

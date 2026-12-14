@@ -449,10 +449,8 @@ export const UploadQueuePage = (): JSX.Element => {
     snapshot,
     loading,
     assignDetectedFileTournament,
-    dismissDuplicateUploadJob,
-    dismissWorkingUploadJob,
-    ignoreUploadJobs,
-    removeAwaitingUploadJob
+    dismissUploadJobs,
+    ignoreUploadJobs
   } = useDesktop();
   const jobActionConfigs = useJobActionConfigs();
   const actionConfigs: JobActionConfigs = {
@@ -631,15 +629,7 @@ export const UploadQueuePage = (): JSX.Element => {
     setBulkDismissInFlight(true);
     const removedIds = dismissibleSelectedJobs.map((job) => job.id);
     const dismissAll = async (): Promise<void> => {
-      for (const job of dismissibleSelectedJobs) {
-        if (job.localState === 'duplicate_skipped_local') {
-          await dismissDuplicateUploadJob(job.id);
-        } else if (job.localState === 'awaiting_format_assignment') {
-          await removeAwaitingUploadJob(job.id);
-        } else if (job.localState === 'detected' || job.localState === 'queued_local') {
-          await dismissWorkingUploadJob(job.id);
-        }
-      }
+      await dismissUploadJobs(removedIds);
       setSelectedQueueJobIds((current) => current.filter((jobId) => !removedIds.includes(jobId)));
       if (removedIds.includes(selectedJobId)) {
         setSelectedJobId('');

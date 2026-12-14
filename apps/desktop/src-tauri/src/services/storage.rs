@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection, Result as SqlResult, Transaction, TransactionBehavior};
+use rusqlite::{
+    params, Connection, OptionalExtension, Result as SqlResult, Transaction, TransactionBehavior,
+};
 use uuid::Uuid;
 
 use crate::db::INITIAL_MIGRATION_SQL;
@@ -1586,10 +1588,16 @@ pub fn load_upload_job_by_id(
     upload_job_id: &str,
 ) -> Result<LocalUploadJob, String> {
     let connection = open_db(db_path)?;
-    query_upload_jobs(&connection, "upload_job_id = ?1", params![upload_job_id])?
-        .into_iter()
-        .next()
+    find_upload_job(&connection, upload_job_id)?
         .ok_or_else(|| String::from("upload_job_not_found"))
+}
+
+fn find_upload_job(
+    connection: &Connection,
+    upload_job_id: &str,
+) -> Result<Option<LocalUploadJob>, String> {
+    let jobs = query_upload_jobs(connection, "upload_job_id = ?1", params![upload_job_id])?;
+    Ok(jobs.into_iter().next())
 }
 
 pub fn retry_upload_job(db_path: &Path, upload_job_id: &str) -> Result<(), String> {
@@ -1695,110 +1703,129 @@ pub fn restore_ignored_upload_job(
     Ok(())
 }
 
-pub fn remove_awaiting_upload_job(
-    db_path: &Path,
-    upload_job_id: &str,
-) -> Result<(), String> {
-    let connection = open_db(db_path)?;
-    let job = load_upload_job_by_id(db_path, upload_job_id)?;
-    if job.local_state != "awaiting_format_assignment" || !job.upload_id.is_empty() {
-        return Err(String::from("awaiting_upload_job_required"));
-    }
-
-    let detected_file = load_detected_files(&connection)?.into_iter().find(|file| {
-        file.profile_id == job.profile_id
-            && file.path == job.path
-            && same_file_instance(
-                &file.checksum,
-                &job.checksum,
-                &file.source_modified_at,
-                &job.source_modified_at,
-            )
-    });
-    let detected_file_id = detected_file.as_ref().map(|file| file.id.clone());
-    let staged_path = if !job.staged_path.is_empty() {
-        Some(job.staged_path.clone())
-    } else {
-        detected_file
-            .as_ref()
-            .and_then(|file| (!file.staged_path.is_empty()).then(|| file.staged_path.clone()))
-    };
-
-    connection
-        .execute(
-            "DELETE FROM upload_attempts WHERE upload_job_id = ?1",
-            params![upload_job_id],
-        )
-        .map_err(|error| error.to_string())?;
-    connection
-        .execute(
-            "DELETE FROM upload_jobs WHERE upload_job_id = ?1",
-            params![upload_job_id],
-        )
-        .map_err(|error| error.to_string())?;
-
-    if let Some(detected_file_id) = detected_file_id {
-        connection
-            .execute(
-                "DELETE FROM detected_files WHERE detected_file_id = ?1",
-                params![detected_file_id],
-            )
-            .map_err(|error| error.to_string())?;
-    }
-
-    if let Some(path) = staged_path {
-        let staged = PathBuf::from(path);
-        if staged.exists() {
-            fs::remove_file(&staged).map_err(|error| error.to_string())?;
-        }
-    }
-
-    Ok(())
+pub fn remove_awaiting_upload_job(db_path: &Path, upload_job_id: &str) -> Result<(), String> {
+    remove_local_upload_job(
+        db_path,
+        upload_job_id,
+        &["awaiting_format_assignment"],
+        "awaiting_upload_job_required",
+    )
 }
 
-pub fn dismiss_working_upload_job(
+pub fn dismiss_working_upload_job(db_path: &Path, upload_job_id: &str) -> Result<(), String> {
+    remove_local_upload_job(
+        db_path,
+        upload_job_id,
+        &["detected", "queued_local"],
+        "dismissable_working_upload_job_required",
+    )
+}
+
+fn remove_local_upload_job(
     db_path: &Path,
     upload_job_id: &str,
+    allowed_states: &[&str],
+    state_error: &str,
 ) -> Result<(), String> {
-    let connection = open_db(db_path)?;
-    let job = load_upload_job_by_id(db_path, upload_job_id)?;
-    if !matches!(job.local_state.as_str(), "detected" | "queued_local") || !job.upload_id.is_empty() {
-        return Err(String::from("dismissable_working_upload_job_required"));
+    let mut connection = open_db(db_path)?;
+    let transaction = begin_write(&mut connection)?;
+    let job = find_upload_job(&transaction, upload_job_id)?
+        .ok_or_else(|| String::from("upload_job_not_found"))?;
+    if !allowed_states.contains(&job.local_state.as_str()) || !job.upload_id.is_empty() {
+        return Err(String::from(state_error));
     }
+    let staged_path = delete_upload_job_rows(&transaction, &job)?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    staged_path.map_or(Ok(()), |path| remove_staged_file(&path))
+}
 
-    let detected_file = load_detected_files(&connection)?.into_iter().find(|file| {
-        file.profile_id == job.profile_id
-            && file.path == job.path
-            && same_file_instance(
-                &file.checksum,
-                &job.checksum,
-                &file.source_modified_at,
-                &job.source_modified_at,
+/// Dismisses every listed job that can still be dismissed, in one transaction, and returns how
+/// many changed. Duplicates are marked complete; jobs that never reached the server are removed
+/// along with their staged copy. Jobs that moved on since they were selected are skipped.
+pub fn dismiss_upload_jobs(db_path: &Path, upload_job_ids: &[String]) -> Result<usize, String> {
+    let mut connection = open_db(db_path)?;
+    let transaction = begin_write(&mut connection)?;
+    let now = now_iso();
+    let mut dismissed = 0;
+    let mut staged_paths = Vec::new();
+    for upload_job_id in upload_job_ids {
+        let Some(job) = find_upload_job(&transaction, upload_job_id)? else {
+            continue;
+        };
+        match job.local_state.as_str() {
+            "duplicate_skipped_local" => {
+                transaction
+                    .execute(
+                        "UPDATE upload_jobs SET local_state = 'complete', updated_at = ?2 WHERE upload_job_id = ?1",
+                        params![upload_job_id, now],
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+            "awaiting_format_assignment" | "detected" | "queued_local"
+                if job.upload_id.is_empty() =>
+            {
+                staged_paths.extend(delete_upload_job_rows(&transaction, &job)?);
+            }
+            _ => continue,
+        }
+        dismissed += 1;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+
+    // The rows are gone by now, so one locked file must not stop the rest from being cleaned up.
+    for path in staged_paths {
+        if let Err(error) = remove_staged_file(&path) {
+            insert_diagnostic_event(
+                &connection,
+                "warn",
+                "queue",
+                "Could not remove staged copy",
+                &format!("path={},reason={}", path, error),
             )
-    });
-    let detected_file_id = detected_file.as_ref().map(|file| file.id.clone());
-    let staged_path = if !job.staged_path.is_empty() {
-        Some(job.staged_path.clone())
-    } else {
-        detected_file
-            .as_ref()
-            .and_then(|file| (!file.staged_path.is_empty()).then(|| file.staged_path.clone()))
-    };
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(dismissed)
+}
 
+/// Deletes a job with its attempts and detected file, returning the staged copy to remove
+/// once the deletion is committed.
+fn delete_upload_job_rows(
+    connection: &Connection,
+    job: &LocalUploadJob,
+) -> Result<Option<String>, String> {
+    // Same rule as same_file_instance: an empty source_modified_at never matches.
+    let detected_file = connection
+        .query_row(
+            "
+      SELECT detected_file_id, staged_path
+      FROM detected_files
+      WHERE profile_id = ?1
+        AND path = ?2
+        AND checksum = ?3
+        AND source_modified_at = ?4
+        AND source_modified_at <> ''
+      ORDER BY updated_at DESC
+      LIMIT 1
+      ",
+            params![job.profile_id, job.path, job.checksum, job.source_modified_at],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
     connection
         .execute(
             "DELETE FROM upload_attempts WHERE upload_job_id = ?1",
-            params![upload_job_id],
+            params![job.id],
         )
         .map_err(|error| error.to_string())?;
     connection
         .execute(
             "DELETE FROM upload_jobs WHERE upload_job_id = ?1",
-            params![upload_job_id],
+            params![job.id],
         )
         .map_err(|error| error.to_string())?;
-
-    if let Some(detected_file_id) = detected_file_id {
+    if let Some((detected_file_id, _)) = &detected_file {
         connection
             .execute(
                 "DELETE FROM detected_files WHERE detected_file_id = ?1",
@@ -1806,14 +1833,19 @@ pub fn dismiss_working_upload_job(
             )
             .map_err(|error| error.to_string())?;
     }
+    let staged_path = if job.staged_path.is_empty() {
+        detected_file.map(|(_, path)| path).unwrap_or_default()
+    } else {
+        job.staged_path.clone()
+    };
+    Ok((!staged_path.is_empty()).then_some(staged_path))
+}
 
-    if let Some(path) = staged_path {
-        let staged = PathBuf::from(path);
-        if staged.exists() {
-            fs::remove_file(&staged).map_err(|error| error.to_string())?;
-        }
+fn remove_staged_file(path: &str) -> Result<(), String> {
+    let staged = Path::new(path);
+    if staged.exists() {
+        fs::remove_file(staged).map_err(|error| error.to_string())?;
     }
-
     Ok(())
 }
 
@@ -2917,6 +2949,50 @@ mod tests {
             super::ignore_upload_job(&db_path, &ids[1]),
             Err(String::from("ignorable_upload_job_required"))
         );
+        remove_test_dir(&db_path);
+    }
+
+    #[test]
+    fn bulk_dismiss_removes_local_jobs_and_keeps_uploaded_ones() {
+        let (db_path, ids) =
+            seed_queued_jobs("bulk-dismiss", &["a.csv", "b.csv", "c.csv", "d.csv", "e.csv"]);
+        set_job_state(&db_path, &ids[0], "queued_local", "");
+        set_job_state(&db_path, &ids[1], "duplicate_skipped_local", "upload-1");
+        set_job_state(&db_path, &ids[2], "queued_local", "upload-2");
+        let staged_paths = ids
+            .iter()
+            .map(|id| {
+                let job = super::load_upload_job_by_id(&db_path, id).expect("job should load");
+                PathBuf::from(job.staged_path)
+            })
+            .collect::<Vec<PathBuf>>();
+        assert!(staged_paths.iter().all(|path| path.exists()));
+        // A staged copy that can't be deleted as a file must not block the others.
+        fs::remove_file(&staged_paths[0]).expect("staged copy should be removed");
+        fs::create_dir(&staged_paths[0]).expect("directory should take its place");
+
+        assert_eq!(super::dismiss_upload_jobs(&db_path, &ids[..4]), Ok(3));
+
+        let snapshot = load_snapshot(&db_path).expect("snapshot should load");
+        let state_of = |id: &str| {
+            snapshot
+                .upload_jobs
+                .iter()
+                .find(|job| job.id == id)
+                .map(|job| job.local_state.as_str())
+        };
+        assert_eq!(state_of(&ids[0]), None);
+        assert_eq!(state_of(&ids[1]), Some("complete"));
+        assert_eq!(state_of(&ids[2]), Some("queued_local"));
+        assert_eq!(state_of(&ids[3]), None);
+        assert!(state_of(&ids[4]).is_some());
+        assert_eq!(snapshot.detected_files.len(), 3);
+        assert!(!staged_paths[3].exists());
+        assert!(staged_paths[4].exists());
+        assert!(snapshot
+            .diagnostics
+            .iter()
+            .any(|event| event.message == "Could not remove staged copy"));
         remove_test_dir(&db_path);
     }
 
