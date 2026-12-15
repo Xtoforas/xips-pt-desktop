@@ -1223,6 +1223,22 @@ pub fn cache_formats(db_path: &Path, formats: &[TournamentFormat]) -> Result<(),
     connection.commit().map_err(|error| error.to_string())
 }
 
+/// Deletes diagnostic events older than the retention setting and returns how many went.
+/// Only the newest 100 are ever shown or exported, so older ones are dead weight.
+pub fn prune_diagnostic_events(db_path: &Path) -> Result<usize, String> {
+    let connection = open_db(db_path)?;
+    let retention_days = load_preferences(&connection)?.diagnostics_retention_days.max(1);
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(u64::from(retention_days) * 86_400))
+        .unwrap_or(std::time::UNIX_EPOCH);
+    connection
+        .execute(
+            "DELETE FROM diagnostic_events WHERE created_at < ?1",
+            params![chrono_like::to_iso_string(cutoff)],
+        )
+        .map_err(|error| error.to_string())
+}
+
 pub fn write_diagnostic_event(
     db_path: &Path,
     level: &str,
@@ -3063,6 +3079,36 @@ mod tests {
         assert!(probe.changed());
         assert!(!probe.changed());
         drop(probe);
+        remove_test_dir(&db_path);
+    }
+
+    #[test]
+    fn prune_keeps_events_inside_the_retention_window() {
+        let db_path = temp_db_path("prune-diagnostics");
+        ensure_db(&db_path).expect("db should initialize");
+        let connection = open_db(&db_path).expect("db should open");
+        let insert = |id: &str, created_at: &str| {
+            connection
+                .execute(
+                    "INSERT INTO diagnostic_events (event_id, level, category, message, detail, created_at)
+                     VALUES (?1, 'info', 'queue', 'message', '', ?2)",
+                    rusqlite::params![id, created_at],
+                )
+                .expect("event should insert");
+        };
+        insert("old", "2000-01-01T00:00:00.000Z");
+        insert("new", &super::now_iso());
+
+        assert_eq!(super::prune_diagnostic_events(&db_path), Ok(1));
+
+        let ids = load_snapshot(&db_path)
+            .expect("snapshot should load")
+            .diagnostics
+            .into_iter()
+            .map(|event| event.id)
+            .collect::<Vec<String>>();
+        assert_eq!(ids, vec![String::from("new")]);
+        drop(connection);
         remove_test_dir(&db_path);
     }
 

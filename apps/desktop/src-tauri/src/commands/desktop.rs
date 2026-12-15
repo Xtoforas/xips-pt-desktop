@@ -1397,6 +1397,7 @@ pub fn create_app_state(app: &AppHandle) -> Result<AppState, String> {
         .map_err(|error| error.to_string())?;
     let db_path = app_data_dir.join("desktop-state.sqlite3");
     storage::ensure_db(&db_path)?;
+    storage::prune_diagnostic_events(&db_path)?;
     let repaired_jobs = storage::repair_stale_upload_jobs(&db_path)?;
     if repaired_jobs > 0 {
         storage::write_diagnostic_event(
