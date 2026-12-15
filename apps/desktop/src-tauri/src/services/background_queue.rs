@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter};
 
@@ -10,6 +10,8 @@ use crate::commands::desktop::process_upload_queue_for_profile;
 use crate::services::storage;
 
 const SNAPSHOT_EVENT: &str = "desktop:snapshot-updated";
+// The app can sit in the tray for weeks, so retention is enforced while it runs, not only at startup.
+const PRUNE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub struct DispatcherController {
   stop_tx: Sender<()>,
@@ -40,6 +42,7 @@ pub fn start(app: &AppHandle, state: &AppState) -> Result<(), String> {
   let (stop_tx, stop_rx) = mpsc::channel::<()>();
   let worker = thread::spawn(move || {
     let mut run_immediately = true;
+    let mut last_prune = Instant::now();
     loop {
       let (auth_profile_id, polling_interval_seconds) = match storage::load_dispatcher_settings(&db_path) {
         Ok(settings) => settings,
@@ -66,6 +69,11 @@ pub fn start(app: &AppHandle, state: &AppState) -> Result<(), String> {
         }
       }
       run_immediately = false;
+
+      if last_prune.elapsed() >= PRUNE_INTERVAL {
+        last_prune = Instant::now();
+        let _ = storage::prune_diagnostic_events(&db_path);
+      }
 
       if auth_profile_id.is_empty() {
         continue;
