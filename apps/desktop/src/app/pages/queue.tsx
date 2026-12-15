@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, type ButtonProps, Card, CopyButton, Group, Select, Stack, Table, Text, TextInput, Tooltip } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { type JSX, useEffect, useMemo, useState } from 'react';
+import { type JSX, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { LocalUploadJob } from '@xips/api-contract';
 import { useDesktop } from '../DesktopContext';
@@ -520,10 +520,14 @@ export const UploadQueuePage = (): JSX.Element => {
   );
   const currentViewJobs = queueJobsByView[queueView];
 
+  // The URL is read into state only when it changes to one this page didn't write itself. Re-reading it on
+  // every snapshot, or after mirroring a row click into it, would throw away the rows the user checked.
+  const appliedSearchRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!snapshotReady) {
+    if (!snapshotReady || location.search === appliedSearchRef.current) {
       return;
     }
+    appliedSearchRef.current = location.search;
     const params = new URLSearchParams(location.search);
     const selectedJobIdFromQuery = params.get('job') ?? '';
     const selectedJobIdsFromQuery = (params.get('jobs') ?? '')
@@ -579,6 +583,7 @@ export const UploadQueuePage = (): JSX.Element => {
 
     const nextSearch = params.toString();
     if (nextSearch !== location.search.slice(1)) {
+      appliedSearchRef.current = nextSearch ? `?${nextSearch}` : '';
       navigate(
         {
           pathname: location.pathname,
