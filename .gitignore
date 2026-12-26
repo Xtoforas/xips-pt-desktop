@@ -17,3 +17,4 @@ AGENTS.md
 .playwright-mcp/
 __pycache__/
 tasks/
+.tokensave
