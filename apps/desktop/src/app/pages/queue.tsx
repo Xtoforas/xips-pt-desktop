@@ -312,6 +312,8 @@ const Inspector = ({ job }: { job: LocalUploadJob }): JSX.Element => {
                   label="Or pick the format"
                   title="Use this when the tournament ID is not known yet or several formats share a prefix."
                   placeholder="Choose a format"
+                  searchable
+                  nothingFoundMessage="No matching formats"
                   value={selectedFormatId || null}
                   onChange={(value) => setSelectedFormatId(value ?? '')}
                   data={compatibleDirectFormats.map((format) => ({

@@ -158,6 +158,7 @@ export const AutomationPage = (): JSX.Element => {
               label="Format"
               placeholder="Choose a format"
               searchable
+              nothingFoundMessage="No matching formats"
               value={selectedFormatId || null}
               onChange={(value) => setSelectedFormatId(value ?? '')}
               data={snapshot.cachedFormats.map((format) => ({
